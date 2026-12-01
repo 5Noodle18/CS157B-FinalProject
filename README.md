@@ -46,7 +46,7 @@ pip install -r requirements.txt
 python scripts/init_db.py --reset     # applies db/*.sql in order (schema, views, checks)
 python scripts/generate_data.py --reset   # synthetic dataset, ~40k rows, deterministic
 python scripts/verify_integrity.py    # every rule should report OK
-python -m pytest                      # smoke + schema integrity tests
+python -m pytest                      # smoke, schema, and transaction tests (~5 s)
 ```
 
 Useful commands:
@@ -60,6 +60,22 @@ docker compose down -v                        # stop and delete all data
 If port 5432 is taken by a local Postgres, set `POSTGRES_PORT` in `.env` and update the
 port in `DATABASE_URL` to match.
 
+## Using the transactions
+
+Each call runs as one transaction on a connection you own, so concurrency is simply several connections:
+
+```python
+from afms.db import connect
+from afms.book_seat import book_seat
+
+with connect(isolation="SERIALIZABLE") as conn:
+    result = book_seat(conn, passenger_id=1, flight_id=1, seat_id=1, lock="seat")
+print(result.status, result.reason)   # COMMITTED OK | REJECTED SEAT_TAKEN | ABORTED SERIALIZATION_FAILURE
+```
+
+`schedule_flight(conn, aircraft_id, origin_id, destination_id, departure_at, arrival_at, lock=...)` works the
+same way (timestamps must be timezone-aware). See `docs/business-rules.md` (D11, D12) for the result and lock semantics.
+
 ## Repository layout
 
 ```
@@ -67,7 +83,10 @@ docker-compose.yml     Postgres container (named afms-db)
 .env.example           Connection settings
 db/                    SQL applied in filename order: extensions, schema, views, integrity-check view
 afms/db.py             Connection helper (one independent connection per call, selectable isolation level)
-afms/integrity.py      Runs the integrity-check view (reused by tests and experiments)
+afms/integrity.py      Runs the integrity-check view and reports row counts (reused by tests and experiments)
+afms/tx.py             TxResult (COMMITTED / REJECTED / ABORTED) and the commit-or-rollback runner
+afms/book_seat.py      Transaction 1
+afms/schedule_flight.py  Transaction 2
 scripts/init_db.py     Apply (or --reset and apply) db/*.sql
 scripts/generate_data.py   Deterministic synthetic dataset (--seed, sizes configurable)
 scripts/verify_integrity.py  Print every integrity check; exit 1 on any violation
@@ -82,7 +101,7 @@ benchmarks/results/    Experiment output (added in Phase 5)
 |---|---|---|
 | 1 | Requirements, ER review, relational schema, business rules | Done |
 | 2 | SQL schema, constraints, views, synthetic data (10,000+ records) | Done |
-| 3 | Python `book_seat()` and `schedule_flight()` | Not started |
+| 3 | Python `book_seat()` and `schedule_flight()` | Done |
 | 4 | Concurrency, isolation, locking, deadlock and recovery experiments | Not started |
 | 5 | Concurrent workloads, throughput/latency measurement, charts | Not started |
 | 6 | Report, repository cleanup, demo scenarios | Not started |
