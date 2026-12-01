@@ -46,7 +46,7 @@ pip install -r requirements.txt
 python scripts/init_db.py --reset     # applies db/*.sql in order (schema, views, checks)
 python scripts/generate_data.py --reset   # synthetic dataset, ~40k rows, deterministic
 python scripts/verify_integrity.py    # every rule should report OK
-python -m pytest                      # smoke, schema, transaction and dashboard tests (~6 s)
+python -m pytest                      # smoke, schema, transaction, dashboard and experiment tests (~10 s)
 ```
 
 Useful commands:
@@ -87,6 +87,24 @@ passenger already holds (type its `flight_id`), a seat number from another aircr
 time inside an existing slot. The transaction rejects it, rolls back, and says why. The "Heads-up" lines are only
 a preview; the transaction itself decides. An adjacent slot (starting exactly when another ends) is accepted.
 
+## Concurrency experiments
+
+Valid transactions deliberately racing for the same record, each worker on its own connection, all released
+at the same instant. Three scenarios: `seat` (x passengers, one seat), `slot` (x flights, one arrival slot),
+`aircraft` (x flights, one aircraft, no database constraint). Each run picks real rows from the seeded data,
+runs the race, verifies the outcome and the integrity view, and deletes what it created, so it is repeatable.
+
+```bash
+python -m experiments.concurrency --scenario seat --workers 8 --isolation read-committed      # one run, per-worker detail
+python -m experiments.concurrency --scenario slot --workers 8 --isolation all --trials 20     # comparison table
+python -m experiments.concurrency --scenario aircraft --workers 6 --isolation all --lock all --trials 20
+```
+
+The same thing is dashboard option **4** (it prompts for scenario, workers, isolation level, lock mode, trials).
+Each loser reports *what stopped it*: the app's pre-check, a **database constraint** (the lost race), or the
+PostgreSQL engine (serialization failure or deadlock). Results are real measurements from your machine, not
+benchmarks; Phase 5 does proper load testing.
+
 ## Calling the transactions from code
 
 Save this as a file (pasting a multi-line block into the `python` prompt needs a blank line after the
@@ -110,6 +128,7 @@ same way (timestamps must be timezone-aware). See `docs/business-rules.md` (D11,
 ```
 docker-compose.yml     Postgres container (named afms-db)
 .env.example           Connection settings
+experiments/           Concurrency experiments (CLI: python -m experiments.concurrency; also dashboard option 4)
 dashboard/             Interactive CLI (python -m dashboard): guided dialogues that call the transactions
 db/                    SQL applied in filename order: extensions, schema, views, integrity-check view
 afms/db.py             Connection helper (one independent connection per call, selectable isolation level)
@@ -132,6 +151,6 @@ benchmarks/results/    Experiment output (added in Phase 5)
 | 1 | Requirements, ER review, relational schema, business rules | Done |
 | 2 | SQL schema, constraints, views, synthetic data (10,000+ records) | Done |
 | 3 | Python `book_seat()` and `schedule_flight()` | Done |
-| 4 | Concurrency, isolation, locking, deadlock and recovery experiments | Not started |
+| 4 | Concurrency, isolation, locking, deadlock and recovery experiments | In progress: concurrency control done; locking and recovery next |
 | 5 | Concurrent workloads, throughput/latency measurement, charts | Not started |
 | 6 | Report, repository cleanup, demo scenarios | Not started |

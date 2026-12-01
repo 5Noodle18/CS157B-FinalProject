@@ -8,6 +8,11 @@ The outcome is one of three kinds, which is also what the benchmarks will count:
   REJECTED   a business rule failed (deterministic; retrying will not help).
   ABORTED    PostgreSQL aborted it because of concurrency (serialization failure or
              deadlock); retrying may succeed.
+
+TxResult.source says what stopped a non-committed transaction: PRECHECK (our own SELECT saw the
+conflict), CONSTRAINT (the pre-check passed, a concurrent winner existed, and a database UNIQUE/exclusion
+constraint refused the insert) or ENGINE (PostgreSQL aborted it). A lost race that surfaces as CONSTRAINT
+is the database, not application code, guaranteeing correctness.
 """
 from dataclasses import dataclass, field
 from typing import Callable
@@ -16,6 +21,7 @@ import psycopg
 from psycopg import errors
 
 COMMITTED, REJECTED, ABORTED = "COMMITTED", "REJECTED", "ABORTED"
+PRECHECK, CONSTRAINT, ENGINE = "PRECHECK", "CONSTRAINT", "ENGINE"
 
 
 @dataclass(frozen=True)
@@ -23,6 +29,7 @@ class TxResult:
     status: str                       # COMMITTED | REJECTED | ABORTED
     reason: str = "OK"                # e.g. SEAT_TAKEN, SLOT_CONFLICT, SERIALIZATION_FAILURE
     data: dict = field(default_factory=dict)  # ids created, on success
+    source: str = ""                  # what stopped it: PRECHECK | CONSTRAINT | ENGINE ("" if committed)
 
     @property
     def ok(self) -> bool:
@@ -60,24 +67,24 @@ def run_transaction(
         return TxResult(COMMITTED, "OK", data)
     except Rejected as e:
         conn.rollback()
-        return TxResult(REJECTED, e.reason)
+        return TxResult(REJECTED, e.reason, source=PRECHECK)
     except errors.SerializationFailure:
         conn.rollback()
-        return TxResult(ABORTED, "SERIALIZATION_FAILURE")
+        return TxResult(ABORTED, "SERIALIZATION_FAILURE", source=ENGINE)
     except errors.DeadlockDetected:
         conn.rollback()
-        return TxResult(ABORTED, "DEADLOCK")
+        return TxResult(ABORTED, "DEADLOCK", source=ENGINE)
     except errors.UniqueViolation as e:
         conn.rollback()
         reason = constraint_reasons.get(e.diag.constraint_name or "")
         if reason is None:
             raise
-        return TxResult(REJECTED, reason)
+        return TxResult(REJECTED, reason, source=CONSTRAINT)
     except errors.ExclusionViolation:
         conn.rollback()
         if exclusion_reason is None:
             raise
-        return TxResult(REJECTED, exclusion_reason)
+        return TxResult(REJECTED, exclusion_reason, source=CONSTRAINT)
     except BaseException:
         conn.rollback()
         raise

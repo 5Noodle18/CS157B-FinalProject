@@ -8,6 +8,7 @@ import sys
 import psycopg
 
 from dashboard.flows import reserve_seat, schedule_new_flight
+from dashboard.lab import concurrency_experiment
 from dashboard.session import ISOLATIONS, Session
 from dashboard.ui import Back, ask
 from afms.book_seat import LOCK_MODES as SEAT_LOCKS
@@ -54,14 +55,14 @@ def main() -> int:
     print(f"\nConnection to DB established ({s.describe()}).")
     try:
         while True:
-            print("\nWill you reserve a seat (1) or schedule a flight (2)?   [3 = session settings, q = quit]")
+            print("\nWill you reserve a seat (1) or schedule a flight (2)?   [3 = session settings, 4 = concurrency experiments, q = quit]")
             try:
                 choice = ask("> ")
             except Back:
                 break
-            action = {"1": reserve_seat, "2": schedule_new_flight, "3": settings}.get(choice)
+            action = {"1": reserve_seat, "2": schedule_new_flight, "3": settings, "4": concurrency_experiment}.get(choice)
             if action is None:
-                print("Please type 1, 2, 3 or q.")
+                print("Please type 1, 2, 3, 4 or q.")
                 continue
             try:
                 action(s)

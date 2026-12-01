@@ -14,7 +14,7 @@ from afms.book_seat import LOCK_MODES as SEAT_LOCKS, book_seat
 from afms.db import ISOLATION_LEVELS, connect
 from afms.integrity import check
 from afms.schedule_flight import schedule_flight
-from afms.tx import ABORTED, COMMITTED, REJECTED, Rejected, run_transaction
+from afms.tx import ABORTED, COMMITTED, CONSTRAINT, ENGINE, PRECHECK, REJECTED, Rejected, run_transaction
 from tests.conftest import T0, run_concurrently
 
 ISOLATIONS = list(ISOLATION_LEVELS)
@@ -67,7 +67,7 @@ def test_book_seat_rejections_leave_no_trace(sb, case, expected):
             "duplicate": (w["pax"][0], w["flight"], w["seats"][1]),
         }[case]
         r = book_seat(conn, *args)
-    assert (r.status, r.reason) == (REJECTED, expected)
+    assert (r.status, r.reason, r.source) == (REJECTED, expected, PRECHECK)
     assert sb.counts() == before
 
 
@@ -201,7 +201,7 @@ def test_failure_after_partial_work_rolls_back_everything(sb):
     t.join(timeout=15)
     blocker.close()
 
-    assert (box["r"].status, box["r"].reason) == (REJECTED, "SLOT_CONFLICT")
+    assert (box["r"].status, box["r"].reason, box["r"].source) == (REJECTED, "SLOT_CONFLICT", CONSTRAINT)
     left = sb.conn.execute("SELECT (SELECT COUNT(*) FROM flight WHERE aircraft_id = %s), "
                            "(SELECT COUNT(*) FROM airport_slot WHERE flight_id IN (SELECT flight_id FROM flight WHERE aircraft_id = %s))",
                            (x, x)).fetchone()
@@ -247,7 +247,7 @@ def test_serialization_failure_is_classified_as_retryable_abort(sb):
         other.commit()
     r = run_transaction(victim, lambda c: c.execute("UPDATE aircraft SET model = 'mine' WHERE aircraft_id = %s", (aircraft,)) and {})
     victim.close()
-    assert (r.status, r.reason, r.retryable) == (ABORTED, "SERIALIZATION_FAILURE", True)
+    assert (r.status, r.reason, r.retryable, r.source) == (ABORTED, "SERIALIZATION_FAILURE", True, ENGINE)
 
 
 def test_deadlock_is_classified_as_retryable_abort(sb):

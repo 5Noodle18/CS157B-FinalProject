@@ -58,3 +58,21 @@ def render_seat_map(seats) -> list[str]:
             cells.append("XXX" if occupied else number)
         lines.append(line(row, cells))
     return lines
+
+
+def ask_int(prompt: str, default: int, lo: int, hi: int) -> int:
+    while True:
+        answer = ask(f"{prompt} [{default}]: ")
+        if answer == "":
+            return default
+        if answer.isdigit() and lo <= int(answer) <= hi:
+            return int(answer)
+        print(f"  Please enter a number from {lo} to {hi}, or press Enter for {default}.")
+
+
+def choose(title: str, options: list[str], default: int = 1) -> int:
+    """Print a numbered menu and return the 1-based choice (Enter = default)."""
+    print(f"\n{title}")
+    for i, option in enumerate(options, 1):
+        print(f"  {i}) {option}" + ("   (default)" if i == default else ""))
+    return ask_int("Choose", default, 1, len(options))

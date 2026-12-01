@@ -59,6 +59,11 @@ while reviewing the diagram. Items marked **Decision** were agreed with the proj
   pre-checks. R11 (aircraft overlap) is the one rule with no constraint, so it depends on lock mode and
   isolation level, which is what makes it the interesting Phase 4 case.
 
+- **D13. Every non-committed result says what stopped it** (`TxResult.source`): `PRECHECK` (our own SELECT saw the
+  conflict), `CONSTRAINT` (the pre-check passed, a concurrent winner existed, and a UNIQUE/exclusion constraint
+  refused the insert: the database, not application code, guaranteed correctness) or `ENGINE` (PostgreSQL aborted
+  the transaction). Experiments use this to show where a race was actually decided.
+
 ## Integrity checks
 
 Rules that the schema cannot express (R5, R6 both-or-neither, R7, R11, D7, D8) are monitored by the
@@ -77,3 +82,7 @@ experiments use it to report correctness violations after concurrent runs.
   `SERIALIZATION_FAILURE` results.
 - Deadlocks: both transactions insert DEPARTURE then ARRIVAL, a fixed order that cannot deadlock. Reproducing
   one needs a deliberately reversed insert order in one transaction, to be added as an opt-in in Phase 4.
+
+## Open questions
+
+- `passenger.email` has no uniqueness constraint because the diagram has none.
