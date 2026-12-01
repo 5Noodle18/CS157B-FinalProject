@@ -46,7 +46,7 @@ pip install -r requirements.txt
 python scripts/init_db.py --reset     # applies db/*.sql in order (schema, views, checks)
 python scripts/generate_data.py --reset   # synthetic dataset, ~40k rows, deterministic
 python scripts/verify_integrity.py    # every rule should report OK
-python -m pytest                      # smoke, schema, and transaction tests (~5 s)
+python -m pytest                      # smoke, schema, transaction and dashboard tests (~6 s)
 ```
 
 Useful commands:
@@ -60,9 +60,37 @@ docker compose down -v                        # stop and delete all data
 If port 5432 is taken by a local Postgres, set `POSTGRES_PORT` in `.env` and update the
 port in `DATABASE_URL` to match.
 
-## Using the transactions
+## Interactive dashboard
 
-Each call runs as one transaction on a connection you own, so concurrency is simply several connections:
+The easiest way to run a transaction by hand. It keeps one database connection open and walks you
+through each step:
+
+```bash
+python -m dashboard
+```
+
+```
+Connection to DB established (afms @ localhost:5432, isolation READ COMMITTED, ...).
+Will you reserve a seat (1) or schedule a flight (2)?   [3 = session settings, q = quit]
+```
+
+- **1 - Reserve a seat:** pick a passenger, then a flight that passenger is not on (with seats free of capacity),
+  then a seat from the seat map. Occupied seats are shown as `XXX`.
+- **2 - Schedule a flight:** pick an aircraft (its existing flights are listed), an origin and a destination,
+  then a `departure_at` and `arrival_at` with the existing DEPARTURE/ARRIVAL slots at each airport on screen.
+  Times are `YYYY-MM-DD HH:MM` in UTC.
+- **3 - Settings:** change the isolation level and the lock modes for the rest of the session.
+- Type `q` at any prompt to back out; nothing is written unless you press Enter at the final confirmation.
+
+To see the rules enforced, choose on purpose what the lists steer you away from: an `XXX` seat, a flight the
+passenger already holds (type its `flight_id`), a seat number from another aircraft (type its `seat_id`), or a
+time inside an existing slot. The transaction rejects it, rolls back, and says why. The "Heads-up" lines are only
+a preview; the transaction itself decides. An adjacent slot (starting exactly when another ends) is accepted.
+
+## Calling the transactions from code
+
+Save this as a file (pasting a multi-line block into the `python` prompt needs a blank line after the
+indented part, or it raises a SyntaxError):
 
 ```python
 from afms.db import connect
@@ -70,17 +98,19 @@ from afms.book_seat import book_seat
 
 with connect(isolation="SERIALIZABLE") as conn:
     result = book_seat(conn, passenger_id=1, flight_id=1, seat_id=1, lock="seat")
+
 print(result.status, result.reason)   # COMMITTED OK | REJECTED SEAT_TAKEN | ABORTED SERIALIZATION_FAILURE
 ```
 
 `schedule_flight(conn, aircraft_id, origin_id, destination_id, departure_at, arrival_at, lock=...)` works the
-same way (timestamps must be timezone-aware). See `docs/business-rules.md` (D11, D12) for the result and lock semantics.
+same way (timestamps must be timezone-aware). See `docs/business-rules.md` (D11, D12) for result and lock semantics.
 
 ## Repository layout
 
 ```
 docker-compose.yml     Postgres container (named afms-db)
 .env.example           Connection settings
+dashboard/             Interactive CLI (python -m dashboard): guided dialogues that call the transactions
 db/                    SQL applied in filename order: extensions, schema, views, integrity-check view
 afms/db.py             Connection helper (one independent connection per call, selectable isolation level)
 afms/integrity.py      Runs the integrity-check view and reports row counts (reused by tests and experiments)
