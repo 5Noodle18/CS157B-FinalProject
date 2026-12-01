@@ -1,0 +1,86 @@
+# Airplane Flight Management System (AFMS)
+
+Proof-of-concept relational database for CS 157B (Advanced Database Systems).
+It is **not** an airline application. The goal is to demonstrate concurrency
+control, transaction management and recovery on PostgreSQL through two
+transactions, and to measure them reproducibly.
+
+## Objective
+
+- `book_seat()`: concurrent passengers compete for seats on a flight.
+- `schedule_flight()`: concurrent flights compete for airport arrival/departure slots.
+- Compare READ COMMITTED, REPEATABLE READ and SERIALIZABLE; demonstrate row locks,
+  `SELECT ... FOR UPDATE`, deadlocks, and WAL-based crash recovery.
+- Report throughput, average and P95 latency, successes, rejections and integrity violations.
+
+All concurrency and recovery behavior comes from PostgreSQL itself. No custom engine.
+
+## Architecture
+
+Two subsystems share the `AIRCRAFT` and `FLIGHT` tables (see `docs/er-diagram.png`).
+
+| Subsystem | Entities | Key database guarantees |
+|---|---|---|
+| Passenger reservations | Passenger, Aircraft, Seat, Flight, Reservation | `UNIQUE(passenger_id, flight_id)`, `UNIQUE(flight_id, seat_id)` |
+| Flight operations | Aircraft, Flight, Airport, AirportSlot | GiST exclusion constraint: no overlapping slots for the same airport and operation type; adjacent slots allowed |
+
+Seat availability is derived (capacity minus reservations), never stored as a counter.
+Where each business rule is enforced is listed in [`docs/business-rules.md`](docs/business-rules.md).
+
+## Technology
+
+PostgreSQL 16 (Docker Compose), Python 3.10+, psycopg 3, pytest, Git.
+
+## Quick start
+
+Requires Docker Desktop and Python 3.10+.
+
+```bash
+cp .env.example .env                  # Windows PowerShell: Copy-Item .env.example .env
+docker compose up -d --wait           # starts Postgres, waits until healthy
+
+python -m venv .venv
+source .venv/bin/activate             # Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+python scripts/init_db.py --reset     # applies db/*.sql in order
+python -m pytest                      # smoke test
+```
+
+Useful commands:
+
+```bash
+docker compose exec db psql -U afms -d afms   # open psql
+docker compose down                           # stop (data kept in the afms_pgdata volume)
+docker compose down -v                        # stop and delete all data
+```
+
+If port 5432 is taken by a local Postgres, set `POSTGRES_PORT` in `.env` and update the
+port in `DATABASE_URL` to match.
+
+## Repository layout
+
+```
+docker-compose.yml     Postgres container (named afms-db)
+.env.example           Connection settings
+db/                    SQL applied in filename order by scripts/init_db.py
+afms/db.py             Connection helper (one independent connection per call, selectable isolation level)
+scripts/init_db.py     Apply (or --reset and apply) db/*.sql
+tests/                 pytest
+docs/                  ER diagram and business rules
+benchmarks/results/    Experiment output (added in Phase 5)
+```
+
+`afms/book_seat.py`, `afms/schedule_flight.py`, `experiments/` and data generation scripts
+are added in the phase that needs them.
+
+## Roadmap
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Requirements, ER review, relational schema, business rules | In progress |
+| 2 | SQL schema, constraints, views, synthetic data (10,000+ records) | Not started |
+| 3 | Python `book_seat()` and `schedule_flight()` | Not started |
+| 4 | Concurrency, isolation, locking, deadlock and recovery experiments | Not started |
+| 5 | Concurrent workloads, throughput/latency measurement, charts | Not started |
+| 6 | Report, repository cleanup, demo scenarios | Not started |

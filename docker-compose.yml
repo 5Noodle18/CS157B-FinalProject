@@ -1,0 +1,21 @@
+# Postgres only. The Python code runs on the host and connects over localhost.
+services:
+  db:
+    image: postgres:16
+    container_name: afms-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-afms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-afms}
+      POSTGRES_DB: ${POSTGRES_DB:-afms}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - afms_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-afms} -d ${POSTGRES_DB:-afms}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  afms_pgdata:
