@@ -43,8 +43,10 @@ python -m venv .venv
 source .venv/bin/activate             # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-python scripts/init_db.py --reset     # applies db/*.sql in order
-python -m pytest                      # smoke test
+python scripts/init_db.py --reset     # applies db/*.sql in order (schema, views, checks)
+python scripts/generate_data.py --reset   # synthetic dataset, ~40k rows, deterministic
+python scripts/verify_integrity.py    # every rule should report OK
+python -m pytest                      # smoke + schema integrity tests
 ```
 
 Useful commands:
@@ -63,23 +65,23 @@ port in `DATABASE_URL` to match.
 ```
 docker-compose.yml     Postgres container (named afms-db)
 .env.example           Connection settings
-db/                    SQL applied in filename order by scripts/init_db.py
+db/                    SQL applied in filename order: extensions, schema, views, integrity-check view
 afms/db.py             Connection helper (one independent connection per call, selectable isolation level)
+afms/integrity.py      Runs the integrity-check view (reused by tests and experiments)
 scripts/init_db.py     Apply (or --reset and apply) db/*.sql
+scripts/generate_data.py   Deterministic synthetic dataset (--seed, sizes configurable)
+scripts/verify_integrity.py  Print every integrity check; exit 1 on any violation
 tests/                 pytest
 docs/                  ER diagram and business rules
 benchmarks/results/    Experiment output (added in Phase 5)
 ```
 
-`afms/book_seat.py`, `afms/schedule_flight.py`, `experiments/` and data generation scripts
-are added in the phase that needs them.
-
 ## Roadmap
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Requirements, ER review, relational schema, business rules | In progress |
-| 2 | SQL schema, constraints, views, synthetic data (10,000+ records) | Not started |
+| 1 | Requirements, ER review, relational schema, business rules | Done |
+| 2 | SQL schema, constraints, views, synthetic data (10,000+ records) | Done |
 | 3 | Python `book_seat()` and `schedule_flight()` | Not started |
 | 4 | Concurrency, isolation, locking, deadlock and recovery experiments | Not started |
 | 5 | Concurrent workloads, throughput/latency measurement, charts | Not started |
