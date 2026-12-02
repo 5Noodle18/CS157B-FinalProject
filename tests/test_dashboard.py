@@ -153,7 +153,7 @@ def test_main_menu_and_settings(sb, monkeypatch, capsys):
     if code == 1 and "database is empty" in out:
         pytest.skip("no seed data: run python scripts/generate_data.py --reset")
     assert code == 0
-    assert "Connection to DB established" in out and "Please type 1, 2, 3, 4, 5 or q." in out
+    assert "Connection to DB established" in out and "Please type 1, 2, 3, 4, 5, 6 or q." in out
     assert "isolation SERIALIZABLE" in out and "book_seat lock=seat" in out
 
 
@@ -181,3 +181,13 @@ def test_locking_demo_menu_blocking_and_deadlock(sb, session, monkeypatch, capsy
     locking_demo(session)
     out = capsys.readouterr().out
     assert "no deadlock: both transactions took the locks in the same order" in out and "RESULT: as expected." in out
+
+
+def test_crash_demo_menu(sb, session, monkeypatch, capsys):
+    from dashboard.lab import crash_demo
+    if sb.conn.execute("SELECT COUNT(*) FROM flight").fetchone()[0] == 0:
+        pytest.skip("no seed data: run python scripts/generate_data.py --reset")
+    type_in(monkeypatch, "", "", "")                    # defaults: lock=both, killed after the departure slot, confirm
+    crash_demo(session)
+    out = capsys.readouterr().out
+    assert "CRASH DEMO" in out and "KILLED with SIGKILL" in out and "RESULT: as expected." in out

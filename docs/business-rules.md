@@ -76,6 +76,13 @@ while reviewing the diagram. Items marked **Decision** were agreed with the proj
   open transaction after each named step. A hook can pause a transaction to choreograph a demo or raise to
   simulate a crash (the transaction is rolled back and the exception re-raised). It is never used in normal operation.
 
+- **D16. Crash demo scope.** The demo kills a client process mid-transaction (SIGKILL); it does not crash the PostgreSQL
+  server. The server therefore survives and logs an ABORT for the dead transaction; what a full server crash would do
+  (redo committed work, treat transactions without a COMMIT record as aborted) is explained in the demo output only.
+  Reading the log back needs the log to be flushed first; an ABORT is not force-flushed like a COMMIT, so the demo flushes
+  explicitly. Record-level log reading is optional and tiered (pg_walinspect, then pg_waldump, then positions and
+  transaction status) so the demo runs under any database role.
+
 ## Integrity checks
 
 Rules that the schema cannot express (R5, R6 both-or-neither, R7, R11, D7, D8) are monitored by the

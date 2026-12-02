@@ -2,7 +2,9 @@
 from afms.db import ISOLATION_LEVELS
 from afms.book_seat import LOCK_MODES as SEAT_LOCKS
 from experiments.concurrency import SCENARIOS, ExperimentError, run_experiment
+from afms.schedule_flight import LOCK_MODES as FLIGHT_LOCKS
 from experiments.locking import format_demo, run_blocking_demo, run_deadlock_demo
+from experiments.recovery import CRASH_STEPS, format_crash_demo, run_crash_demo
 
 from dashboard.session import Session
 from dashboard.ui import ask, ask_int, choose
@@ -64,3 +66,19 @@ def locking_demo(s: Session) -> None:
         return
     for rep in reports:
         print("\n".join(format_demo(rep)))
+
+
+def crash_demo(s: Session) -> None:
+    print("\nCrash demo: a client process is killed (SIGKILL) in the middle of a transaction, while it holds locks.")
+    print("You will see what the server does with its locks and rows, and what the write-ahead log says about it.")
+    locks = list(FLIGHT_LOCKS)
+    lock = locks[choose("Locks taken by the doomed transaction (and by the one waiting behind it):", locks, locks.index("both") + 1) - 1]
+    steps = {"flight_inserted": "right after the flight row is written (nothing else yet)",
+             "departure_slot_inserted": "after the flight row and the DEPARTURE slot (the ARRIVAL slot is still missing)",
+             "arrival_slot_inserted": "after all three rows, one step before COMMIT"}
+    crash_at = CRASH_STEPS[choose("Kill the transaction:", [steps[k] for k in CRASH_STEPS], 2) - 1]
+    ask("\nPress Enter to run, or q to cancel: ")
+    try:
+        print("\n".join(format_crash_demo(run_crash_demo(lock, crash_at))))
+    except (ExperimentError, RuntimeError) as e:
+        print(f"\n  Cannot run this demo: {e}")

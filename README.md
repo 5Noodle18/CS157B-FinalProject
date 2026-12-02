@@ -33,7 +33,8 @@ PostgreSQL 16 (Docker Compose), Python 3.10+, psycopg 3, pytest, Git.
 
 ## Quick start
 
-Requires Docker Desktop and Python 3.10+.
+Requires Python 3.10+ and a PostgreSQL 14+ server. Docker is the easy way to get one (below); if Docker is not available, see
+"Without Docker" and skip the `docker compose` line.
 
 ```bash
 cp .env.example .env                  # Windows PowerShell: Copy-Item .env.example .env
@@ -46,10 +47,24 @@ pip install -r requirements.txt
 python scripts/init_db.py --reset     # applies db/*.sql in order (schema, views, checks)
 python scripts/generate_data.py --reset   # synthetic dataset, ~40k rows, deterministic
 python scripts/verify_integrity.py    # every rule should report OK
-python -m pytest                      # smoke, schema, transaction, dashboard and experiment tests (~15 s)
+python -m pytest                      # smoke, schema, transaction, dashboard and experiment tests (~20 s)
 ```
 
-Useful commands:
+### Without Docker
+
+Any PostgreSQL 14+ server works. Create a database and a role, and point `DATABASE_URL` in `.env` at it:
+
+```bash
+sudo -u postgres psql -c "CREATE USER afms WITH PASSWORD 'afms' SUPERUSER;" -c "CREATE DATABASE afms OWNER afms;"   # PostgreSQL inside WSL/Linux
+# DATABASE_URL=postgresql://afms:afms@localhost:5432/afms
+```
+
+If PostgreSQL is installed on Windows instead, create the database from pgAdmin or SQL Shell and use that user, password and
+host in `DATABASE_URL`. The `contrib` extension `btree_gist` must be available (it is in the standard Linux and Windows
+installers). `SUPERUSER` is optional, but the crash demo shows much more detail with it (see below). Then continue from
+`python -m venv .venv`. Check what your server supports with `python -m experiments.recovery check`.
+
+Useful commands (Docker only):
 
 ```bash
 docker compose exec db psql -U afms -d afms   # open psql
@@ -125,6 +140,31 @@ The deadlock demo uses two perfectly valid, non-conflicting flights: the deadloc
 which they take the same two airport locks. PostgreSQL notices after `deadlock_timeout` (1 s by default), aborts
 one transaction, and the demo retries it. Which transaction is the victim can differ between runs.
 
+## Crash demo: what happens to locks and the log
+
+A client process is killed (SIGKILL) in the middle of a transaction, while it holds locks and has written rows. Dashboard
+option **6**, or:
+
+```bash
+python -m experiments.recovery check                 # what this PostgreSQL lets us inspect
+python -m experiments.recovery run                   # B is killed after its flight row and DEPARTURE slot
+python -m experiments.recovery run --lock none --crash-at arrival_slot_inserted
+```
+
+Three transactions: **A** commits normally; **B** runs in its own process and is killed mid-transaction; **C** is a valid flight that
+has to wait for B's locks. The demo shows B's locks and uncommitted rows while it is alive, what the server does the moment B
+vanishes (rolls it back, releases its locks, C proceeds), and then reads the write-ahead log back: **A ends with COMMIT, B with
+ABORT, C with COMMIT**.
+
+PostgreSQL's log is redo-only, with no undo log. Committed work is protected by its COMMIT record; B's changes were logged but
+never count, because rows whose transaction did not commit are simply never shown. The demo kills a *client*, so the server
+survives and writes an ABORT. If the whole *server* had crashed there would be no ABORT either: crash recovery would replay A and C
+from the log and treat B as aborted for lack of a COMMIT. That case is explained in the output, not demonstrated.
+
+How much of the log is shown depends on the server, and the demo says which it used: record by record with `pg_walinspect`
+(PostgreSQL 15+, superuser), else `pg_waldump` if it can read the server's `pg_wal`, else log positions and transaction status only.
+Everything else (locks, rows, outcomes) works with any role.
+
 ## Calling the transactions from code
 
 Save this as a file (pasting a multi-line block into the `python` prompt needs a blank line after the
@@ -148,7 +188,7 @@ same way (timestamps must be timezone-aware). See `docs/business-rules.md` (D11,
 ```
 docker-compose.yml     Postgres container (named afms-db)
 .env.example           Connection settings
-experiments/           concurrency.py (races, CLI + dashboard 4) and locking.py (lock-wait and deadlock demos, CLI + dashboard 5)
+experiments/           concurrency.py (races, dashboard 4), locking.py (lock-wait and deadlock demos, dashboard 5), recovery.py (crash demo and the log, dashboard 6)
 dashboard/             Interactive CLI (python -m dashboard): guided dialogues that call the transactions
 db/                    SQL applied in filename order: extensions, schema, views, integrity-check view
 afms/db.py             Connection helper (one independent connection per call, selectable isolation level)
@@ -171,6 +211,6 @@ benchmarks/results/    Experiment output (added in Phase 5)
 | 1 | Requirements, ER review, relational schema, business rules | Done |
 | 2 | SQL schema, constraints, views, synthetic data (10,000+ records) | Done |
 | 3 | Python `book_seat()` and `schedule_flight()` | Done |
-| 4 | Concurrency, isolation, locking, deadlock and recovery experiments | In progress: concurrency control and locking done; recovery next |
+| 4 | Concurrency, isolation, locking, deadlock and recovery experiments | Done (the crash demo kills a client; a server crash is explained, not demonstrated) |
 | 5 | Concurrent workloads, throughput/latency measurement, charts | Not started |
 | 6 | Report, repository cleanup, demo scenarios | Not started |
