@@ -54,7 +54,8 @@ while reviewing the diagram. Items marked **Decision** were agreed with the proj
   not retryable); `ABORTED` (`SERIALIZATION_FAILURE` or `DEADLOCK`: PostgreSQL aborted it, retryable).
   Unexpected errors are rolled back and re-raised, never swallowed. There is no automatic retry yet.
 - **D12. Lock modes are experiment variables, not correctness mechanisms.** `book_seat(lock=none|seat|flight)`
-  and `schedule_flight(lock=none|aircraft)` choose what is locked with `SELECT ... FOR UPDATE`.
+  chooses which row is locked with `SELECT ... FOR UPDATE`. `schedule_flight(lock=none|aircraft|slots|both)`
+  locks the aircraft row (rule R11), the two airport resources (see D14), or both.
   Seat and slot correctness never depends on them: the UNIQUE and exclusion constraints always back the
   pre-checks. R11 (aircraft overlap) is the one rule with no constraint, so it depends on lock mode and
   isolation level, which is what makes it the interesting Phase 4 case.
@@ -63,6 +64,17 @@ while reviewing the diagram. Items marked **Decision** were agreed with the proj
   conflict), `CONSTRAINT` (the pre-check passed, a concurrent winner existed, and a UNIQUE/exclusion constraint
   refused the insert: the database, not application code, guaranteed correctness) or `ENGINE` (PostgreSQL aborted
   the transaction). Experiments use this to show where a race was actually decided.
+
+- **D14. Slot resources are locked with advisory locks.** A free slot is the absence of a row, so there is nothing to
+  `FOR UPDATE` (the phantom problem). `lock=slots` instead takes `pg_advisory_xact_lock` on the resources
+  (origin airport, DEPARTURE) and (destination airport, ARRIVAL) before any check. A resource is a whole
+  airport-and-operation, not a time interval: coarse, but it exists before the slot row does. The GiST exclusion
+  constraint remains the final arbiter. Locks are taken in one global order (`lock_order='canonical'`: airport_id,
+  then operation) so a wait cycle is impossible; `lock_order='reversed'` exists only to reproduce a deadlock.
+  Advisory lock keys are `int4`, which is fine for this dataset's ids.
+- **D15. Step hook.** `book_seat(..., on_step=f)` and `schedule_flight(..., on_step=f)` call `f(step_name)` inside the
+  open transaction after each named step. A hook can pause a transaction to choreograph a demo or raise to
+  simulate a crash (the transaction is rolled back and the exception re-raised). It is never used in normal operation.
 
 ## Integrity checks
 
@@ -80,8 +92,11 @@ experiments use it to report correctness violations after concurrent runs.
   not help: the pre-check can still miss the other transaction's flight.
 - SERIALIZABLE should prevent R11 violations by aborting one transaction, at the cost of retryable
   `SERIALIZATION_FAILURE` results.
-- Deadlocks: both transactions insert DEPARTURE then ARRIVAL, a fixed order that cannot deadlock. Reproducing
-  one needs a deliberately reversed insert order in one transaction, to be added as an opt-in in Phase 4.
+- Deadlocks: two different mechanisms. (1) Concurrent conflicting inserts into the exclusion-constrained table can
+  deadlock because each sees the other's uncommitted row; it is non-deterministic and shows up in the slot race
+  at READ COMMITTED and REPEATABLE READ. (2) Two transactions taking the same two locks in opposite orders
+  deadlock deterministically (`python -m experiments.locking deadlock`). Taking explicit locks in one global
+  order removes both. All of these are measured by the experiments, not assumed.
 
 ## Open questions
 

@@ -153,7 +153,7 @@ def test_main_menu_and_settings(sb, monkeypatch, capsys):
     if code == 1 and "database is empty" in out:
         pytest.skip("no seed data: run python scripts/generate_data.py --reset")
     assert code == 0
-    assert "Connection to DB established" in out and "Please type 1, 2, 3, 4 or q." in out
+    assert "Connection to DB established" in out and "Please type 1, 2, 3, 4, 5 or q." in out
     assert "isolation SERIALIZABLE" in out and "book_seat lock=seat" in out
 
 
@@ -161,9 +161,23 @@ def test_concurrency_experiment_menu_runs_a_race(sb, session, monkeypatch, capsy
     from dashboard.lab import concurrency_experiment
     if sb.conn.execute("SELECT COUNT(*) FROM flight").fetchone()[0] == 0:
         pytest.skip("no seed data: run python scripts/generate_data.py --reset")
-    # scenario 1 (seat), 4 workers, isolation 1, lock 1 (none), 1 trial, confirm
-    type_in(monkeypatch, "1", "4", "1", "1", "1", "")
+    # scenario 1 (seat), 4 workers, isolation 1, lock 1 (none), 1 trial, 0 retries, confirm
+    type_in(monkeypatch, "1", "4", "1", "1", "1", "0", "")
     concurrency_experiment(session)
     out = capsys.readouterr().out
     assert "CONCURRENCY EXPERIMENT: Same seat" in out
     assert "exactly one transaction committed" in out and "RESULT: the database stayed correct." in out
+
+
+def test_locking_demo_menu_blocking_and_deadlock(sb, session, monkeypatch, capsys):
+    from dashboard.lab import locking_demo
+    if sb.conn.execute("SELECT COUNT(*) FROM flight").fetchone()[0] == 0:
+        pytest.skip("no seed data: run python scripts/generate_data.py --reset")
+    type_in(monkeypatch, "1", "1", "2", "")            # lock-wait demo, READ COMMITTED, lock=seat
+    locking_demo(session)
+    out = capsys.readouterr().out
+    assert "one transaction waits for another" in out and "WAITING for a lock" in out and "RESULT: as expected." in out
+    type_in(monkeypatch, "2", "1", "2", "")            # deadlock demo, canonical order only
+    locking_demo(session)
+    out = capsys.readouterr().out
+    assert "no deadlock: both transactions took the locks in the same order" in out and "RESULT: as expected." in out

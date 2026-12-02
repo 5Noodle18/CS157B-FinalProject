@@ -46,7 +46,7 @@ pip install -r requirements.txt
 python scripts/init_db.py --reset     # applies db/*.sql in order (schema, views, checks)
 python scripts/generate_data.py --reset   # synthetic dataset, ~40k rows, deterministic
 python scripts/verify_integrity.py    # every rule should report OK
-python -m pytest                      # smoke, schema, transaction, dashboard and experiment tests (~10 s)
+python -m pytest                      # smoke, schema, transaction, dashboard and experiment tests (~15 s)
 ```
 
 Useful commands:
@@ -98,12 +98,32 @@ runs the race, verifies the outcome and the integrity view, and deletes what it 
 python -m experiments.concurrency --scenario seat --workers 8 --isolation read-committed      # one run, per-worker detail
 python -m experiments.concurrency --scenario slot --workers 8 --isolation all --trials 20     # comparison table
 python -m experiments.concurrency --scenario aircraft --workers 6 --isolation all --lock all --trials 20
+python -m experiments.concurrency --scenario aircraft --workers 6 --isolation serializable --retries 5
 ```
+
+`--lock all` compares every lock mode (seat: none/seat/flight; slot and aircraft: none/aircraft/slots/both).
+`--retries N` re-runs a transaction PostgreSQL aborted (serialization failure or deadlock), as a real client would;
+rejections are never retried. The comparison table counts serialization failures and deadlocks separately.
 
 The same thing is dashboard option **4** (it prompts for scenario, workers, isolation level, lock mode, trials).
 Each loser reports *what stopped it*: the app's pre-check, a **database constraint** (the lost race), or the
 PostgreSQL engine (serialization failure or deadlock). Results are real measurements from your machine, not
 benchmarks; Phase 5 does proper load testing.
+
+## Locking demos
+
+Two transactions paused at an exact step (using the `on_step` hook) so you can watch what PostgreSQL does. The
+output is a timeline plus PostgreSQL's own `pg_stat_activity` / `pg_locks` while they are stuck. Dashboard option **5**.
+
+```bash
+python -m experiments.locking blocking --lock seat --isolation read-committed   # T1 holds a lock, T2 waits, then loses
+python -m experiments.locking blocking --lock none                              # no lock: T2 just races ahead
+python -m experiments.locking deadlock --order compare                          # reversed lock order deadlocks, canonical does not
+```
+
+The deadlock demo uses two perfectly valid, non-conflicting flights: the deadlock comes only from the *order* in
+which they take the same two airport locks. PostgreSQL notices after `deadlock_timeout` (1 s by default), aborts
+one transaction, and the demo retries it. Which transaction is the victim can differ between runs.
 
 ## Calling the transactions from code
 
@@ -128,7 +148,7 @@ same way (timestamps must be timezone-aware). See `docs/business-rules.md` (D11,
 ```
 docker-compose.yml     Postgres container (named afms-db)
 .env.example           Connection settings
-experiments/           Concurrency experiments (CLI: python -m experiments.concurrency; also dashboard option 4)
+experiments/           concurrency.py (races, CLI + dashboard 4) and locking.py (lock-wait and deadlock demos, CLI + dashboard 5)
 dashboard/             Interactive CLI (python -m dashboard): guided dialogues that call the transactions
 db/                    SQL applied in filename order: extensions, schema, views, integrity-check view
 afms/db.py             Connection helper (one independent connection per call, selectable isolation level)
@@ -151,6 +171,6 @@ benchmarks/results/    Experiment output (added in Phase 5)
 | 1 | Requirements, ER review, relational schema, business rules | Done |
 | 2 | SQL schema, constraints, views, synthetic data (10,000+ records) | Done |
 | 3 | Python `book_seat()` and `schedule_flight()` | Done |
-| 4 | Concurrency, isolation, locking, deadlock and recovery experiments | In progress: concurrency control done; locking and recovery next |
+| 4 | Concurrency, isolation, locking, deadlock and recovery experiments | In progress: concurrency control and locking done; recovery next |
 | 5 | Concurrent workloads, throughput/latency measurement, charts | Not started |
 | 6 | Report, repository cleanup, demo scenarios | Not started |

@@ -1,4 +1,6 @@
 """Transaction 1: book_seat(). Reserve one seat on one flight for one passenger."""
+from typing import Callable
+
 import psycopg
 
 from afms.tx import Rejected, TxResult, run_transaction
@@ -18,6 +20,7 @@ def book_seat(
     seat_id: int,
     *,
     lock: str = "none",
+    on_step: Callable[[str], None] | None = None,
 ) -> TxResult:
     """Run the whole booking as one transaction on `conn`.
 
@@ -28,9 +31,15 @@ def book_seat(
     Correctness never depends on the mode: UNIQUE(flight_id, seat_id) and
     UNIQUE(passenger_id, flight_id) always back the pre-checks, so a lost race
     surfaces as a rejection, never as a double booking.
+
+    on_step, if given, is called inside the open transaction with the name of the step just
+    completed: "locked" (lookups and any requested locks done), "checked" (all pre-checks
+    passed), "inserted" (row inserted, not yet committed). It can pause the transaction to
+    choreograph a demo, or raise to simulate a crash (the transaction is then rolled back).
     """
     if lock not in LOCK_MODES:
         raise ValueError(f"lock must be one of {LOCK_MODES}")
+    step = on_step or (lambda name: None)
 
     def body(c: psycopg.Connection) -> dict:
         # 1. passenger exists
@@ -50,6 +59,7 @@ def book_seat(
             raise Rejected("SEAT_NOT_FOUND")
         if seat[0] != flight[0]:
             raise Rejected("SEAT_NOT_ON_AIRCRAFT")
+        step("locked")
 
         # 4. seat not already reserved on this flight
         if c.execute("SELECT 1 FROM reservation WHERE flight_id = %s AND seat_id = %s", (flight_id, seat_id)).fetchone():
@@ -58,12 +68,14 @@ def book_seat(
         # 5. passenger has no reservation on this flight yet
         if c.execute("SELECT 1 FROM reservation WHERE flight_id = %s AND passenger_id = %s", (flight_id, passenger_id)).fetchone():
             raise Rejected("DUPLICATE_RESERVATION")
+        step("checked")
 
         # 6. insert; a concurrent winner makes a UNIQUE constraint fire here instead
         reservation_id = c.execute(
             "INSERT INTO reservation (passenger_id, flight_id, seat_id) VALUES (%s, %s, %s) RETURNING reservation_id",
             (passenger_id, flight_id, seat_id),
         ).fetchone()[0]
+        step("inserted")
         return {"reservation_id": reservation_id}
 
     # 7. commit happens in run_transaction

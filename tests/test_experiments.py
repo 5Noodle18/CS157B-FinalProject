@@ -40,7 +40,7 @@ def test_seat_race_with_explicit_locks(untouched, lock):
     assert rep.passed and rep.committed == 1
 
 
-@pytest.mark.parametrize("isolation,lock", [("READ COMMITTED", "aircraft"), ("SERIALIZABLE", "none"), ("SERIALIZABLE", "aircraft")])
+@pytest.mark.parametrize("isolation,lock", [("READ COMMITTED", "aircraft"), ("READ COMMITTED", "both"), ("SERIALIZABLE", "none"), ("SERIALIZABLE", "aircraft")])
 def test_unconstrained_aircraft_rule_holds_when_protected(untouched, isolation, lock):
     rep = run_once("aircraft", 5, isolation, lock, seed=13)
     assert rep.committed == 1 and rep.passed
@@ -99,3 +99,23 @@ def test_bad_arguments_are_refused(args):
 
 def test_every_scenario_has_lock_modes():
     assert all(spec.locks and "none" in spec.locks for spec in SCENARIOS.values())
+
+
+@pytest.mark.parametrize("lock", ["slots", "both"])
+def test_slot_race_with_advisory_locks_never_deadlocks(untouched, lock):
+    rep = run_once("slot", 8, "READ COMMITTED", lock, seed=50)
+    assert rep.passed and rep.committed == 1
+    assert not any(r.status == "ABORTED" for r, _ in rep.outcomes)       # same lock order for everyone: no cycle possible
+
+
+def test_retries_turn_serialization_aborts_into_clean_outcomes(untouched):
+    rep = run_once("aircraft", 5, "SERIALIZABLE", "none", seed=51, retries=6)
+    assert rep.passed and rep.committed == 1
+    assert all("attempts" in r.data for r, _ in rep.outcomes)
+    assert max(r.data["attempts"] for r, _ in rep.outcomes) >= 1
+    assert rep.retries == 6
+
+
+def test_summary_separates_serialization_failures_from_deadlocks(untouched):
+    [s] = run_experiment("seat", 4, ["SERIALIZABLE"], ["none"], trials=2, seed=52, out=lambda line: None)
+    assert s["aborted"] == s["serialization"] + s["deadlock"]

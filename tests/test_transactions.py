@@ -13,7 +13,7 @@ import pytest
 from afms.book_seat import LOCK_MODES as SEAT_LOCKS, book_seat
 from afms.db import ISOLATION_LEVELS, connect
 from afms.integrity import check
-from afms.schedule_flight import schedule_flight
+from afms.schedule_flight import LOCK_MODES as FLIGHT_LOCKS, LOCK_ORDERS, schedule_flight
 from afms.tx import ABORTED, COMMITTED, CONSTRAINT, ENGINE, PRECHECK, REJECTED, Rejected, run_transaction
 from tests.conftest import T0, run_concurrently
 
@@ -277,3 +277,83 @@ def test_unexpected_errors_are_rolled_back_and_reraised(sb):
         with pytest.raises(RuntimeError):
             run_transaction(conn, body)
         assert conn.execute("SELECT COUNT(*) FROM airport WHERE airport_code = 'QZZ'").fetchone()[0] == 0
+
+
+# ------------------------------------------------- lock modes, step hook, simulated crash
+
+@pytest.mark.parametrize("order", LOCK_ORDERS)
+@pytest.mark.parametrize("lock", FLIGHT_LOCKS)
+def test_every_schedule_lock_mode_commits_a_flight(sb, lock, order):
+    w = sched_world(sb)
+    before = violations(sb)
+    with connect() as conn:
+        assert schedule_flight(conn, w["x"], w["a"], w["b"], T0, T0 + 2 * H, lock=lock, lock_order=order).ok
+    assert sb.counts()[:2] == (1, 2)
+    assert violations(sb) == before
+
+
+def test_schedule_flight_rejects_unknown_lock_arguments(sb):
+    w = sched_world(sb)
+    with connect() as conn:
+        with pytest.raises(ValueError):
+            schedule_flight(conn, w["x"], w["a"], w["b"], T0, T0 + H, lock="table")
+        with pytest.raises(ValueError):
+            schedule_flight(conn, w["x"], w["a"], w["b"], T0, T0 + H, lock_order="sideways")
+
+
+def test_advisory_slot_locks_are_released_at_commit_and_at_rollback(sb):
+    w = sched_world(sb)
+    with connect() as conn:
+        assert schedule_flight(conn, w["x"], w["a"], w["b"], T0, T0 + 2 * H, lock="slots").ok                # commit
+        assert schedule_flight(conn, w["y"], w["a"], w["b"], T0, T0 + 2 * H, lock="slots").status == REJECTED  # rollback
+    with connect(autocommit=True) as other:
+        for airport, op in ((w["a"], 1), (w["b"], 2)):                                                       # free again?
+            assert other.execute("SELECT pg_try_advisory_lock(%s::int, %s::int)", (airport, op)).fetchone()[0]
+            other.execute("SELECT pg_advisory_unlock(%s::int, %s::int)", (airport, op))
+
+
+def test_step_hook_reports_each_step_in_order(sb):
+    w = sched_world(sb)
+    seen = []
+    with connect() as conn:
+        schedule_flight(conn, w["x"], w["a"], w["b"], T0, T0 + 2 * H, lock="both", on_step=seen.append)
+    assert seen == ["aircraft_locked", "slot_locked_1", "slot_locked_2", "locked", "checked",
+                    "flight_inserted", "departure_slot_inserted", "arrival_slot_inserted"]
+    s = seat_world(sb)
+    seen.clear()
+    with connect() as conn:
+        book_seat(conn, s["pax"][0], s["flight"], s["seats"][0], lock="seat", on_step=seen.append)
+    assert seen == ["locked", "checked", "inserted"]
+
+
+class Crash(Exception):
+    pass
+
+
+def _crash_at(step_name):
+    def hook(step):
+        if step == step_name:
+            raise Crash(step)
+    return hook
+
+
+@pytest.mark.parametrize("step", ["flight_inserted", "departure_slot_inserted", "arrival_slot_inserted"])
+def test_crash_mid_schedule_flight_rolls_back_everything(sb, step):
+    """A failure after partial work leaves no flight and no slot: atomicity."""
+    w = sched_world(sb)
+    before = sb.counts()
+    with connect() as conn:
+        with pytest.raises(Crash):
+            schedule_flight(conn, w["x"], w["a"], w["b"], T0, T0 + 2 * H, on_step=_crash_at(step))
+        assert conn.execute("SELECT COUNT(*) FROM flight WHERE aircraft_id = %s", (w["x"],)).fetchone()[0] == 0   # own view too
+    assert sb.counts() == before
+
+
+def test_crash_mid_booking_rolls_back_the_reservation(sb):
+    w = seat_world(sb)
+    with connect() as conn:
+        with pytest.raises(Crash):
+            book_seat(conn, w["pax"][0], w["flight"], w["seats"][0], on_step=_crash_at("inserted"))
+    assert sb.counts()[2] == 0
+    with connect() as conn:
+        assert book_seat(conn, w["pax"][0], w["flight"], w["seats"][0]).ok          # the seat is still bookable
