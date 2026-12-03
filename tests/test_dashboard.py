@@ -153,7 +153,7 @@ def test_main_menu_and_settings(sb, monkeypatch, capsys):
     if code == 1 and "database is empty" in out:
         pytest.skip("no seed data: run python scripts/generate_data.py --reset")
     assert code == 0
-    assert "Connection to DB established" in out and "Please type 1, 2, 3, 4, 5, 6 or q." in out
+    assert "Connection to DB established" in out and "Please type 1, 2, 3, 4, 5, 6, 7 or q." in out
     assert "isolation SERIALIZABLE" in out and "book_seat lock=seat" in out
 
 
@@ -191,3 +191,18 @@ def test_crash_demo_menu(sb, session, monkeypatch, capsys):
     crash_demo(session)
     out = capsys.readouterr().out
     assert "CRASH DEMO" in out and "KILLED with SIGKILL" in out and "RESULT: as expected." in out
+
+
+def test_performance_menu_runs_and_saves_a_chart(sb, session, monkeypatch, capsys, tmp_path):
+    pytest.importorskip("matplotlib")
+    import experiments.performance as perf
+    from dashboard.lab import performance_run
+    if sb.conn.execute("SELECT COUNT(*) FROM flight").fetchone()[0] == 0:
+        pytest.skip("no seed data: run python scripts/generate_data.py --reset")
+    monkeypatch.setattr(perf, "DEFAULT_OUT", tmp_path)
+    # seat workload, compare isolation levels, quick load levels, 60 transactions, medium contention, 1 repetition, confirm
+    type_in(monkeypatch, "1", "1", "1", "60", "2", "1", "")
+    performance_run(session)
+    out = capsys.readouterr().out
+    assert "commits/s" in out and "saved chart" in out
+    assert len(list(tmp_path.glob("seat_w1-4_rc-rr-ser_lock-none_c30_*.png"))) == 1

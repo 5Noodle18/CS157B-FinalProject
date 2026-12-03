@@ -4,6 +4,7 @@ from afms.book_seat import LOCK_MODES as SEAT_LOCKS
 from experiments.concurrency import SCENARIOS, ExperimentError, run_experiment
 from afms.schedule_flight import LOCK_MODES as FLIGHT_LOCKS
 from experiments.locking import format_demo, run_blocking_demo, run_deadlock_demo
+from experiments.performance import DEFAULT_OUT, SCENARIOS as PERF_SCENARIOS, run_performance
 from experiments.recovery import CRASH_STEPS, format_crash_demo, run_crash_demo
 
 from dashboard.session import Session
@@ -82,3 +83,34 @@ def crash_demo(s: Session) -> None:
         print("\n".join(format_crash_demo(run_crash_demo(lock, crash_at))))
     except (ExperimentError, RuntimeError) as e:
         print(f"\n  Cannot run this demo: {e}")
+
+
+def performance_run(s: Session) -> None:
+    print("\nPerformance: how do isolation level and lock mode change throughput and latency as the number of workers grows?")
+    print("A fixed number of transactions is split across the workers; some compete for a few shared records, the rest do not.")
+    print("It saves a chart (and the raw numbers) in docs/performance/.")
+    keys = list(PERF_SCENARIOS)
+    scenario = keys[choose("Which workload?", ["Seat reservation (book_seat)", "Flight scheduling (schedule_flight)"]) - 1]
+    levels = list(ISOLATION_LEVELS)
+    what = choose("What do you want to compare?", ["Isolation levels (one line each)", "Lock modes (one line each, at one isolation level)"])
+    if what == 1:
+        isolations, locks = levels, ["none"]
+    else:
+        isolations = [levels[choose("Isolation level to hold fixed:", levels, levels.index(s.isolation) + 1) - 1]]
+        locks = list(PERF_SCENARIOS[scenario].locks)
+    loads = [[1, 2, 4], [1, 2, 4, 8, 16], [1, 2, 4, 8, 16, 32]]
+    workers = loads[choose("Load levels (concurrent workers, one connection each):",
+                           ["1, 2, 4  (quick)", "1, 2, 4, 8, 16", "1, 2, 4, 8, 16, 32"], 2) - 1]
+    total = ask_int("\nTotal transactions per run", 800, 40, 5000)
+    pct = [0.1, 0.3, 0.6][choose("Contention (share of requests that fight over a few shared records):",
+                                  ["Low: 10%", "Medium: 30%", "High: 60%"], 2) - 1]
+    reps = ask_int("Repetitions per point (the median is shown)", 3, 1, 10)
+    runs = len(isolations) * len(locks) * len(workers) * reps
+    print(f"\nReady: {runs} run(s), roughly {max(1, round(runs * 1.7 / 60))} minute(s) (varies by machine).")
+    ask("Press Enter to start, or q to cancel: ")
+    try:
+        run_performance(scenario, workers, isolations, locks, total, pct, 4, reps)
+    except ExperimentError as e:
+        print(f"\n  Cannot run this workload on the current data: {e}")
+    except ImportError:
+        print("\n  Charting needs matplotlib: run  pip install -r requirements.txt  and try again.")

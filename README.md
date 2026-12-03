@@ -36,6 +36,8 @@ PostgreSQL 16 (Docker Compose), Python 3.10+, psycopg 3, pytest, Git.
 Requires Python 3.10+ and a PostgreSQL 14+ server. Docker is the easy way to get one (below); if Docker is not available, see
 "Without Docker" and skip the `docker compose` line.
 
+Note: python and python3 are interchangable 
+
 ```bash
 cp .env.example .env                  # Windows PowerShell: Copy-Item .env.example .env
 docker compose up -d --wait           # starts Postgres, waits until healthy
@@ -47,7 +49,7 @@ pip install -r requirements.txt
 python scripts/init_db.py --reset     # applies db/*.sql in order (schema, views, checks)
 python scripts/generate_data.py --reset   # synthetic dataset, ~40k rows, deterministic
 python scripts/verify_integrity.py    # every rule should report OK
-python -m pytest                      # smoke, schema, transaction, dashboard and experiment tests (~20 s)
+python -m pytest                      # smoke, schema, transaction, dashboard and experiment tests (~25 s)
 ```
 
 ### Without Docker
@@ -165,6 +167,34 @@ How much of the log is shown depends on the server, and the demo says which it u
 (PostgreSQL 15+, superuser), else `pg_waldump` if it can read the server's `pg_wal`, else log positions and transaction status only.
 Everything else (locks, rows, outcomes) works with any role.
 
+## Performance evaluation
+
+How do isolation level and lock mode change **throughput** and **latency** as more workers hit the database? Dashboard
+option **7**, or:
+
+```bash
+python -m experiments.performance --scenario seat --workers 1,2,4,8,16 --isolation all
+python -m experiments.performance --scenario schedule --workers 1,2,4,8,16 --isolation all
+python -m experiments.performance --scenario schedule --workers 1,4,16 --isolation rc --lock all   # lock modes at one isolation level
+```
+
+A race always has exactly one winner, so it cannot measure throughput. This runs a *sustained* workload instead: a fixed
+total of transactions (`--total`, default 800) is split across the workers, so every point does the same job and only the
+parallelism changes. `--contention` (default 30%) of the requests fight over a few shared records (`--hot`, default 4);
+the rest touch private records. Because every request is generated up front, the number of commits a perfect system would
+make is known exactly, so a run can say how much work was *lost to aborts* (transactions PostgreSQL aborted until they
+ran out of `--retries`). Each point is the median of `--reps` runs (default 3).
+
+Each run prints a table and saves a **chart**, a CSV and a JSON in `docs/performance/` (the file name carries the scenario,
+worker range, isolation levels, lock modes and contention; the chart carries the full settings). The chart has two panels
+that share the x-axis (concurrent workers): **throughput** on the left (committed transactions per second, higher is better)
+and **latency** on the right (p95 solid, mean dotted, log scale, lower is better), with one line per isolation level, or per
+lock mode when you compare locks. Latency is measured per request from its first attempt to its final outcome, retries and
+rejections included. Matplotlib is required for charts (`pip install -r requirements.txt`); `--no-chart` skips them.
+
+Results depend on the machine (the client and the database share it), so compare shapes and ratios between lines, not
+absolute numbers.
+
 ## Calling the transactions from code
 
 Save this as a file (pasting a multi-line block into the `python` prompt needs a blank line after the
@@ -188,7 +218,7 @@ same way (timestamps must be timezone-aware). See `docs/business-rules.md` (D11,
 ```
 docker-compose.yml     Postgres container (named afms-db)
 .env.example           Connection settings
-experiments/           concurrency.py (races, dashboard 4), locking.py (lock-wait and deadlock demos, dashboard 5), recovery.py (crash demo and the log, dashboard 6)
+experiments/           concurrency.py (races, dashboard 4), locking.py (lock demos, 5), recovery.py (crash and the log, 6), performance.py (throughput/latency charts, 7)
 dashboard/             Interactive CLI (python -m dashboard): guided dialogues that call the transactions
 db/                    SQL applied in filename order: extensions, schema, views, integrity-check view
 afms/db.py             Connection helper (one independent connection per call, selectable isolation level)
@@ -200,7 +230,7 @@ scripts/init_db.py     Apply (or --reset and apply) db/*.sql
 scripts/generate_data.py   Deterministic synthetic dataset (--seed, sizes configurable)
 scripts/verify_integrity.py  Print every integrity check; exit 1 on any violation
 tests/                 pytest
-docs/                  ER diagram and business rules
+docs/                  ER diagram, business rules, and saved performance charts (docs/performance/)
 benchmarks/results/    Experiment output (added in Phase 5)
 ```
 
@@ -212,5 +242,5 @@ benchmarks/results/    Experiment output (added in Phase 5)
 | 2 | SQL schema, constraints, views, synthetic data (10,000+ records) | Done |
 | 3 | Python `book_seat()` and `schedule_flight()` | Done |
 | 4 | Concurrency, isolation, locking, deadlock and recovery experiments | Done (the crash demo kills a client; a server crash is explained, not demonstrated) |
-| 5 | Concurrent workloads, throughput/latency measurement, charts | Not started |
+| 5 | Concurrent workloads, throughput/latency measurement, charts | Done |
 | 6 | Report, repository cleanup, demo scenarios | Not started |

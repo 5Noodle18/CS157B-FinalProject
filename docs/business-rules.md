@@ -83,6 +83,14 @@ while reviewing the diagram. Items marked **Decision** were agreed with the proj
   explicitly. Record-level log reading is optional and tiered (pg_walinspect, then pg_waldump, then positions and
   transaction status) so the demo runs under any database role.
 
+- **D17. Performance methodology.** Throughput is committed transactions per second of wall-clock time for a *fixed total*
+  of transactions split across W workers (strong scaling), so every worker count does the same job. Requests are generated
+  up front: private requests never conflict, hot requests target a few shared records, so the expected number of commits is
+  known exactly (private requests + one winner per hot record requested). `lost to aborts` = expected minus committed, the
+  commits lost to transactions that exhausted their retries; it is a cost, not corruption. Latency is per request, first
+  attempt to final outcome, retries and rejections included. Each point is the median of several runs with a distinct seed
+  each. Client and database share one machine, so only shapes and ratios are meaningful.
+
 ## Integrity checks
 
 Rules that the schema cannot express (R5, R6 both-or-neither, R7, R11, D7, D8) are monitored by the
