@@ -321,10 +321,17 @@ def _series(rows):
     return keys
 
 
-def make_chart(rows: list[dict], config: dict, path: Path) -> Path:
+def build_figure(rows: list[dict], config: dict):
+    """Draw the two-panel chart and return the figure. Uses the font bundled with matplotlib so the layout is the same on
+    every machine (a wider system font once clipped the subtitle)."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    with plt.rc_context({"font.family": "DejaVu Sans"}):
+        return _draw_figure(plt, rows, config)
+
+
+def _draw_figure(plt, rows: list[dict], config: dict):
     from matplotlib.lines import Line2D
 
     keys = _series(rows)
@@ -369,16 +376,24 @@ def make_chart(rows: list[dict], config: dict, path: Path) -> Path:
     ax_t.legend(loc="best", fontsize=10, frameon=True)
     noun = SCENARIOS[config["scenario"]].hot_noun
     fig.suptitle(f"{SCENARIOS[config['scenario']].title}: how throughput and latency change as load grows", fontsize=16, fontweight="bold", y=0.985)
-    fig.text(0.5, 0.905,
-             f"{config['total_tx']} transactions per run, split across the workers  |  {config['contention']:.0%} of requests compete for {config['hot_targets']} shared {noun}, "
-             f"the rest touch private records  |  retries on abort: {config['retries']}  |  median of {config['reps']} runs (band = min to max)",
-             ha="center", fontsize=10.5, color="#333")
+    fig.text(0.5, 0.925,
+             f"{config['total_tx']} transactions per run, split across the workers  |  retries on abort: {config['retries']}  |  "
+             f"median of {config['reps']} runs (band = min to max)\n"
+             f"{config['contention']:.0%} of requests compete for {config['hot_targets']} shared {noun}; the rest touch private records",
+             ha="center", va="top", fontsize=10.5, color="#333", linespacing=1.5)
     viol = sum(r["violations"] for r in rows)
     fig.text(0.5, 0.012,
-             f"Integrity violations across all runs: {viol}   |   PostgreSQL {config['server']}   |   {config['cpus']} CPU core{'s' if config['cpus'] != 1 else ''}   |   seed {config['seed']}   |   "
-             f"{config['timestamp']}   |   client and database share one machine: compare shapes, not absolute numbers",
-             ha="center", fontsize=8.5, color="#555")
-    fig.tight_layout(rect=(0, 0.035, 1, 0.89))
+             f"Integrity violations across all runs: {viol}   |   PostgreSQL {config['server']}   |   {config['cpus']} CPU core{'s' if config['cpus'] != 1 else ''}   |   "
+             f"seed {config['seed']}   |   {config['timestamp']}\n"
+             f"Client and database share one machine: compare shapes between lines, not absolute numbers",
+             ha="center", va="bottom", fontsize=8.5, color="#555", linespacing=1.5)
+    fig.tight_layout(rect=(0, 0.07, 1, 0.855))
+    return fig
+
+
+def make_chart(rows: list[dict], config: dict, path: Path) -> Path:
+    import matplotlib.pyplot as plt
+    fig = build_figure(rows, config)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150)
     plt.close(fig)

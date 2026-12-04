@@ -166,3 +166,21 @@ def test_lock_comparison_chart_is_drawn(untouched, tmp_path):
 def test_cli_rejects_bad_input_cleanly(argv, capsys):
     assert perf.main(argv) == 2
     assert capsys.readouterr().out.startswith("error:")
+
+
+def test_chart_text_stays_inside_the_figure_even_for_long_settings():
+    """Regression: a wide font once clipped the subtitle off both edges of the saved chart."""
+    pytest.importorskip("matplotlib")
+    import matplotlib.pyplot as plt
+    rows = [dict(scenario="schedule", isolation=iso, lock=lock, workers=w, throughput=300.0 + w, throughput_min=250.0, throughput_max=350.0,
+                 mean_ms=1.0 * w, p95_ms=2.0 * w, violations=0)
+            for iso in ISOLATIONS for lock in ("none", "aircraft", "slots", "both") for w in (1, 2, 4, 8, 16, 32)]
+    config = dict(scenario="schedule", total_tx=20000, contention=0.6, hot_targets=50, retries=10, reps=10, seed=987654, server="16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)",
+                  cpus=128, timestamp="2026-12-02 21:33:37")
+    fig = perf.build_figure(rows, config)
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    for text in [fig._suptitle, *fig.texts]:
+        box = text.get_window_extent(renderer)
+        assert box.x0 >= 0 and box.x1 <= fig.bbox.x1 and box.y0 >= 0 and box.y1 <= fig.bbox.y1, f"clipped: {text.get_text()[:50]!r}"
+    plt.close(fig)

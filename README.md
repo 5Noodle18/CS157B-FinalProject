@@ -36,8 +36,6 @@ PostgreSQL 16 (Docker Compose), Python 3.10+, psycopg 3, pytest, Git.
 Requires Python 3.10+ and a PostgreSQL 14+ server. Docker is the easy way to get one (below); if Docker is not available, see
 "Without Docker" and skip the `docker compose` line.
 
-Note: python and python3 are interchangable 
-
 ```bash
 cp .env.example .env                  # Windows PowerShell: Copy-Item .env.example .env
 docker compose up -d --wait           # starts Postgres, waits until healthy
@@ -231,7 +229,6 @@ scripts/generate_data.py   Deterministic synthetic dataset (--seed, sizes config
 scripts/verify_integrity.py  Print every integrity check; exit 1 on any violation
 tests/                 pytest
 docs/                  ER diagram, business rules, and saved performance charts (docs/performance/)
-benchmarks/results/    Experiment output (added in Phase 5)
 ```
 
 ## Roadmap
@@ -243,4 +240,4 @@ benchmarks/results/    Experiment output (added in Phase 5)
 | 3 | Python `book_seat()` and `schedule_flight()` | Done |
 | 4 | Concurrency, isolation, locking, deadlock and recovery experiments | Done (the crash demo kills a client; a server crash is explained, not demonstrated) |
 | 5 | Concurrent workloads, throughput/latency measurement, charts | Done |
-| 6 | Report, repository cleanup, demo scenarios | Not started |
+| 6 | Report, repository cleanup, demo scenarios | Slides and report handled outside this repo |

@@ -52,7 +52,7 @@ while reviewing the diagram. Items marked **Decision** were agreed with the proj
   benchmarks count directly:
   `COMMITTED`; `REJECTED` (a business rule failed or a UNIQUE/exclusion backstop fired: deterministic,
   not retryable); `ABORTED` (`SERIALIZATION_FAILURE` or `DEADLOCK`: PostgreSQL aborted it, retryable).
-  Unexpected errors are rolled back and re-raised, never swallowed. There is no automatic retry yet.
+  Unexpected errors are rolled back and re-raised, never swallowed. The transaction functions never retry by themselves; the experiments wrap them in a retry loop for ABORTED results.
 - **D12. Lock modes are experiment variables, not correctness mechanisms.** `book_seat(lock=none|seat|flight)`
   chooses which row is locked with `SELECT ... FOR UPDATE`. `schedule_flight(lock=none|aircraft|slots|both)`
   locks the aircraft row (rule R11), the two airport resources (see D14), or both.

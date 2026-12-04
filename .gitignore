@@ -5,3 +5,4 @@ __pycache__/
 .pytest_cache/
 benchmarks/results/*
 !benchmarks/results/.gitkeep
+docs/performance/*
